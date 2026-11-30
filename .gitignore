@@ -1,0 +1,9 @@
+target/
+out/
+*.class
+.idea/
+*.iml
+.vscode/
+
+# Local DB credentials
+.env

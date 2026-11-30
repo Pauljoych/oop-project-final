@@ -1,0 +1,91 @@
+name: Build
+
+# Every push to main builds a runnable JAR and a Windows EXE (download them from the run's "Artifacts").
+# Pushing a tag like v1.0 also publishes both as a GitHub Release.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # JDK modules the app needs (from jdeps) + TLS, Windows code pages and locale data.
+  JAVA_MODULES: java.base,java.management,java.naming,java.security.sasl,java.sql,jdk.unsupported,jdk.crypto.ec,jdk.charsets,jdk.localedata
+
+jobs:
+  jar:
+    name: Runnable JAR (needs Java 17+)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build JAR
+        run: mvn -B package
+      - name: Collect files
+        run: |
+          mkdir -p dist/ecommerce
+          cp target/ecommerce.jar .env.example dist/ecommerce/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ecommerce-jar
+          path: dist/
+          include-hidden-files: true   # keep .env.example
+
+  exe:
+    name: Windows EXE (Java included)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build JAR
+        run: mvn -B package
+      - name: Package EXE
+        shell: bash
+        run: |
+          mkdir stage
+          cp target/ecommerce.jar stage/
+          jpackage --type app-image --name ecommerce --win-console \
+            --input stage --main-jar ecommerce.jar --main-class ecommerce.Main \
+            --add-modules "$JAVA_MODULES" \
+            --jlink-options "--strip-debug --no-man-pages --no-header-files --compress=zip-6" \
+            --vendor "CMPE343 Group" --description "Terminal E-Commerce" \
+            --dest dist
+          cp .env.example packaging/windows/start.bat dist/ecommerce/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ecommerce-windows
+          path: dist/
+          include-hidden-files: true   # keep .env.example
+
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [jar, exe]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Zip
+        run: |
+          cd artifacts
+          (cd ecommerce-windows && zip -qr ../ecommerce-windows.zip ecommerce)
+          (cd ecommerce-jar && zip -qr ../ecommerce-jar.zip ecommerce)
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/ecommerce-windows.zip
+            artifacts/ecommerce-jar.zip
+          generate_release_notes: true
